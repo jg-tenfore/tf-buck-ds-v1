@@ -37,6 +37,14 @@ const R = "reviews-dec-16-tee-schedules-";
 
 const CONCEPTS: { title: string; body: ReactNode; links: [string, string][] }[] = [
     {
+        title: "The time field, on its own",
+        body: "Just the component from the call: the old arrow picker, today's type-or-pick-every-15-minutes field, the six problems, four options (type it with no list, last tee time from the gap, start and stop in one box, describe the hours), the typing rules and what to tell engineering. Every example is live.",
+        links: [
+            [`${R}time-field--overview`, "Open the write-up"],
+            [`${R}time-field--option-a`, "Type it, no list"],
+        ],
+    },
+    {
         title: "Today's editor (the original)",
         body: "Buck's Tee Schedules editor as it is now, rebuilt in the design system so the concepts can be compared with it. It's also under Full application › Golf › Create New Schedule.",
         links: [
