@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import {
     AlertTriangle,
     Calendar,
+    CalendarDate,
     ChevronDown,
     ChevronRight,
     Clock,
@@ -15,25 +16,23 @@ import {
     Lock01,
     Menu01,
     ShoppingBag01,
+    SlashCircle01,
+    Snowflake01,
     Users01,
 } from "@untitledui/icons";
-import type { SchedulePart, TeeSchedule } from "@/components/application/tee-schedules/data";
-import { TRANSPORT_TYPES } from "@/components/application/tee-schedules/data";
-import { formatTime } from "@/components/application/time-picker/time-picker";
+import { Button as AriaButton } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import type { FocusKey, StepId } from "./model";
-import { FIELD_HELP, backChoices, blockHeading, blockTimes, frontChoices, onlineMode, playersRange, previewTargets } from "./model";
-
-/* Invented club for the mock (the repo is public). */
-const CLUB = { name: "Maple Ridge Golf Club", town: "Fairview", initials: "MR" };
+import { FIELD_HELP, previewTargets } from "./model";
+import type { PreviewRow, PreviewSection, PreviewView } from "./state";
 
 const STEP_INTRO: Record<StepId, string> = {
-    basics: "The course, the days and your notes set up the top of the golfer's tee-time page.",
-    "tee-times": "Each block becomes a group of tee times. Change the first time, gap or last time and the list updates.",
+    basics: "The club, course, days and your notes set up the top of the golfer's tee-time page.",
+    "tee-times": "Each day's blocks become the golfer's list of tee times. Pick a day under the phone to see it.",
     "who-can-book": "Holes, players and tags show on every time. Carts and walking show when a golfer checks out.",
     online: "Online settings decide which times golfers can book, and when.",
-    review: "This is the golfer's page for the first day of the schedule.",
+    review: "This is the golfer's page for the day picked under the phone.",
 };
 
 /** A spot in the mock that a field can light up. */
@@ -51,7 +50,10 @@ const Spot = ({ id, on, children, className, label }: { id: string; on: string[]
         >
             {children}
             {lit && label && (
-                <span className="absolute -top-2.5 right-2 rounded-full bg-warning-solid px-1.5 py-px text-[10px] font-semibold text-white shadow-xs">
+                <span
+                    data-spot-label
+                    className="absolute -top-2.5 right-2 rounded-full bg-warning-solid px-1.5 py-px text-[10px] font-semibold text-white shadow-xs"
+                >
                     {label}
                 </span>
             )}
@@ -59,268 +61,178 @@ const Spot = ({ id, on, children, className, label }: { id: string; on: string[]
     );
 };
 
-const parseDate = (value: string) => {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? null : d;
-};
-
-const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/** Five days from the schedule's start date: which ones show tee times. */
-const dateStrip = (s: TeeSchedule) => {
-    const start = parseDate(s.startDate) ?? new Date(2026, 11, 10);
-    const end = parseDate(s.endDate);
-    return Array.from({ length: 5 }, (_, i) => {
-        const d = new Date(start);
-        d.setDate(start.getDate() + i);
-        const inRange = !end || d <= end;
-        const open = inRange && s.weekdays.includes(LONG_DAYS[d.getDay()]);
-        return { key: i, day: SHORT_DAYS[d.getDay()], date: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }), open };
-    });
-};
-
-const holesLabel = (choices: number[]) => (choices.length === 2 ? "9 or 18 holes" : `${choices[0]} holes`);
-
-const tagFor = (part: SchedulePart) => {
-    if (part.filters.memberships.length) return "Members only";
-    if (part.filters.customerTypes.length) return `${part.filters.customerTypes.join(", ")} only`;
-    return null;
-};
+const Label = ({ children }: { children: ReactNode }) => <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">{children}</span>;
 
 /** One tee time, drawn like Crane's tee-time card. */
-const TimeRow = ({
-    part,
-    index,
-    minutes,
-    on,
-    spot,
-    back,
-    muted,
-}: {
-    part: SchedulePart;
-    index: number;
-    minutes: number;
-    on: string[];
-    spot?: string;
-    back?: boolean;
-    muted?: boolean;
-}) => {
-    const tag = tagFor(part);
-    const choices = back ? backChoices(part) : frontChoices(part);
-    const row = (
-        <div className={cx("overflow-hidden rounded-xl bg-primary ring-1 ring-secondary", muted && "opacity-60")}>
+const TimeRow = ({ row, index, on }: { row: PreviewRow; index: number; on: string[] }) => {
+    const card = (
+        <div data-row className={cx("overflow-hidden rounded-xl bg-primary ring-1 ring-secondary", row.muted && "opacity-60")}>
             <div className="flex items-center gap-2 px-3 py-2.5">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex items-center gap-1.5">
-                        <span className="text-md font-semibold text-primary tabular-nums">{formatTime(minutes)}</span>
-                        {tag && (
+                        <span data-row-time className="text-md font-semibold text-primary tabular-nums">
+                            {row.time}
+                        </span>
+                        {row.tag && (
                             <Spot id={`block-${index}-members`} on={on} className="rounded-full">
-                                <span className="inline-flex items-center gap-1 rounded-full bg-brand-primary px-1.5 py-px text-[10px] font-semibold text-brand-secondary ring-1 ring-brand ring-inset">
+                                <span
+                                    data-row-tag
+                                    className="inline-flex items-center gap-1 rounded-full bg-brand-primary px-1.5 py-px text-[10px] font-semibold text-brand-secondary ring-1 ring-brand ring-inset"
+                                >
                                     <Lock01 aria-hidden="true" className="size-2.5" />
-                                    {tag}
+                                    {row.tag}
                                 </span>
                             </Spot>
                         )}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-tertiary">
                         <Spot id={`block-${index}-holes`} on={on} className="rounded-md">
-                            <span className="flex items-center gap-1">
+                            <span data-row-holes className="flex items-center gap-1">
                                 <Flag01 aria-hidden="true" className="size-3 text-fg-quaternary" />
-                                {holesLabel(choices)}
+                                {row.holes}
                             </span>
                         </Spot>
                         <Spot id={`block-${index}-players`} on={on} className="rounded-md">
-                            <span className="flex items-center gap-1">
+                            <span data-row-players className="flex items-center gap-1">
                                 <Users01 aria-hidden="true" className="size-3 text-fg-quaternary" />
-                                {playersRange(part)}
+                                {row.players}
                             </span>
                         </Spot>
                     </div>
                 </div>
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-fg-quaternary" />
             </div>
-            {back && (
+            {row.back && (
                 <Spot id={`block-${index}-back9`} on={on} className="rounded-none">
                     <div className="bg-brand-solid px-3 py-1 text-[10px] font-semibold tracking-wider text-white uppercase">Back 9</div>
                 </Spot>
             )}
         </div>
     );
-    return spot ? (
-        <Spot id={spot} on={on}>
-            {row}
+    return row.spot ? (
+        <Spot id={`block-${index}-${row.spot}`} on={on}>
+            {card}
         </Spot>
     ) : (
-        row
+        card
     );
 };
 
-const BlockSection = ({ part, index, on }: { part: SchedulePart; index: number; on: string[] }) => {
-    const times = blockTimes(part);
-    const mode = onlineMode(part);
+const Section = ({ section, on }: { section: PreviewSection; on: string[] }) => {
+    const i = section.index;
     const head = (
-        <Spot id={`block-${index}-head`} on={on} className="rounded-lg">
+        <Spot id={`block-${i}-head`} on={on} className="rounded-lg">
             <div className="flex items-baseline gap-2">
-                <span className="text-md font-semibold text-primary">{blockHeading(part)}</span>
-                <span className="text-xs text-tertiary">
-                    {formatTime(times[0])} – {formatTime(times[times.length - 1])}
+                <span data-section-heading className="text-md font-semibold text-primary">
+                    {section.heading}
                 </span>
-                <span className="ml-auto text-[10px] font-semibold tracking-wider text-quaternary uppercase">{times.length} open</span>
+                <span className="text-xs text-tertiary">{section.range}</span>
+                <span data-section-count className="ml-auto text-[10px] font-semibold tracking-wider text-quaternary uppercase">
+                    {section.staffOnly ? "Staff only" : `${section.count} open`}
+                </span>
             </div>
         </Spot>
     );
 
-    if (mode === "staff") {
+    if (section.staffOnly) {
         return (
-            <Spot id={`block-${index}`} on={on} className="flex flex-col gap-2">
+            <Spot id={`block-${i}`} on={on} className="flex flex-col gap-2">
                 {head}
-                <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary px-3 py-3 text-xs text-tertiary">
+                <div data-staff-only className="flex items-center gap-2 rounded-xl border border-dashed border-primary px-3 py-3 text-xs text-tertiary">
                     <EyeOff aria-hidden="true" className="size-4 shrink-0 text-fg-quaternary" />
-                    Staff only. Golfers don't see these {times.length} times online.
+                    Hidden from golfers. Staff book these {section.count} times.
                 </div>
             </Spot>
         );
     }
 
-    const opensLate = mode === "window" && part.online !== null && part.online > 0;
-    const closesEarly = mode === "window" && part.onlineStop !== null && part.onlineStop < 23 * 60 + 59;
-    const showBack = backChoices(part).length > 0;
-    const shown = times.length > 5 ? times.slice(0, 4) : times.slice(0, -1);
-    const hidden = times.length - shown.length - 1;
-
     return (
-        <Spot id={`block-${index}`} on={on} className="flex flex-col gap-2">
+        <Spot id={`block-${i}`} on={on} className="flex flex-col gap-2">
             {head}
-            {(opensLate || closesEarly) && (
+            {(section.opensAt || section.closesAt) && (
                 <div className="flex flex-wrap gap-1.5">
-                    {opensLate && (
-                        <Spot id={`block-${index}-opens`} on={on} className="rounded-full">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-warning-primary px-2 py-0.5 text-[11px] font-medium text-warning-primary">
+                    {section.opensAt && (
+                        <Spot id={`block-${i}-opens`} on={on} className="rounded-full">
+                            <span
+                                data-opens
+                                className="inline-flex items-center gap-1 rounded-full bg-warning-primary px-2 py-0.5 text-[11px] font-medium text-warning-primary"
+                            >
                                 <Clock aria-hidden="true" className="size-3" />
-                                Opens online at {formatTime(part.online ?? 0)}
+                                Opens online at {section.opensAt}
                             </span>
                         </Spot>
                     )}
-                    {closesEarly && (
-                        <Spot id={`block-${index}-closes`} on={on} className="rounded-full">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-tertiary px-2 py-0.5 text-[11px] font-medium text-secondary">
-                                Online until {formatTime(part.onlineStop ?? 0)}, then call the pro shop
+                    {section.closesAt && (
+                        <Spot id={`block-${i}-closes`} on={on} className="rounded-full">
+                            <span
+                                data-closes
+                                className="inline-flex items-center gap-1 rounded-full bg-tertiary px-2 py-0.5 text-[11px] font-medium text-secondary"
+                            >
+                                Online until {section.closesAt}, then call the pro shop
                             </span>
                         </Spot>
                     )}
                 </div>
             )}
-            <Spot id={`block-${index}-rows`} on={on} className="flex flex-col gap-2">
-                {shown.map((m, i) => (
-                    <div key={`${m}-${i}`} className="flex flex-col gap-2">
-                        <TimeRow part={part} index={index} minutes={m} on={on} spot={i === 0 ? `block-${index}-first` : undefined} muted={opensLate} />
-                        {i === 0 && showBack && <TimeRow part={part} index={index} minutes={m} on={on} back muted={opensLate} />}
+            <Spot id={`block-${i}-rows`} on={on} className="flex flex-col gap-2">
+                {section.rows.map((row, n) => (
+                    <div key={row.key} className="flex flex-col gap-2">
+                        <TimeRow row={row} index={i} on={on} />
+                        {section.hiddenCount > 0 && n === section.rows.length - 2 && (
+                            <div className="flex items-center gap-2 px-1 text-[11px] font-medium text-quaternary">
+                                <span className="h-px flex-1 bg-border-secondary" />
+                                {section.hiddenCount} more, every {section.gap} min
+                                <span className="h-px flex-1 bg-border-secondary" />
+                            </div>
+                        )}
                     </div>
                 ))}
-                {hidden > 0 && (
-                    <div className="flex items-center gap-2 px-1 text-[11px] font-medium text-quaternary">
-                        <span className="h-px flex-1 bg-border-secondary" />
-                        {hidden} more, every {part.gap} min
-                        <span className="h-px flex-1 bg-border-secondary" />
-                    </div>
-                )}
-                {times.length > 1 && (
-                    <TimeRow part={part} index={index} minutes={times[times.length - 1]} on={on} spot={`block-${index}-last`} muted={opensLate} />
-                )}
             </Spot>
         </Spot>
     );
 };
 
-const Checkout = ({ part, on }: { part: SchedulePart; on: string[] }) => {
-    const transport = part.filters.transportTypes.length ? TRANSPORT_TYPES.filter((t) => part.filters.transportTypes.includes(t)) : TRANSPORT_TYPES;
-    const holes = Array.from(new Set([...frontChoices(part), ...backChoices(part)])).sort((a, b) => a - b);
-    const minPlayers = Math.min(4, Math.max(1, part.minPlayers));
-    const Choice = ({ children, selected }: { children: ReactNode; selected?: boolean }) => (
-        <span
-            className={cx(
-                "rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset",
-                selected ? "bg-brand-primary text-brand-secondary ring-brand" : "bg-primary text-secondary ring-primary",
-            )}
-        >
-            {children}
-        </span>
-    );
+const Choice = ({ children, selected }: { children: ReactNode; selected?: boolean }) => (
+    <span
+        className={cx(
+            "rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset",
+            selected ? "bg-brand-primary text-brand-secondary ring-brand" : "bg-primary text-secondary ring-primary",
+        )}
+    >
+        {children}
+    </span>
+);
 
-    return (
-        <div className="flex flex-col gap-2">
-            <p className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">When a golfer taps a time · Checkout</p>
-            <div className="flex flex-col gap-3 rounded-xl bg-primary p-3 ring-1 ring-secondary">
-                <Spot id="checkout-players" on={on} className="flex flex-col gap-1.5 rounded-lg">
-                    <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Players</span>
-                    <div className="flex flex-wrap gap-1.5">
-                        {[1, 2, 3, 4]
-                            .filter((n) => n >= minPlayers)
-                            .map((n) => (
-                                <Choice key={n} selected={n === minPlayers}>
-                                    {n}
-                                </Choice>
-                            ))}
-                    </div>
-                </Spot>
-                <Spot id="checkout-holes" on={on} className="flex flex-col gap-1.5 rounded-lg">
-                    <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Holes</span>
-                    <div className="flex flex-wrap gap-1.5">
-                        {holes.map((h, i) => (
-                            <Choice key={h} selected={i === holes.length - 1}>
-                                {h} holes
-                            </Choice>
-                        ))}
-                    </div>
-                </Spot>
-                <Spot id="checkout-transport" on={on} className="flex flex-col gap-1.5 rounded-lg">
-                    <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Transportation</span>
-                    <div className="flex flex-wrap gap-1.5">
-                        {transport.map((t, i) => (
-                            <Choice key={t} selected={i === 0}>
-                                {t}
-                            </Choice>
-                        ))}
-                    </div>
-                </Spot>
-            </div>
-        </div>
-    );
-};
+const STATUS_ICON = { "no-times": Users01, "temp-closed": Snowflake01, "season-closed": SlashCircle01 } as const;
 
 export interface GolferPreviewProps {
-    schedule: TeeSchedule;
+    /** Everything the phone shows, from `previewFrom(state)`. The preview keeps no copy of its own. */
+    view: PreviewView;
     step: StepId;
     focus: FocusKey | null;
-    /** The block the Who can book / Online steps are editing. */
-    activeBlock: number;
     onOpenCrane: () => void;
+    /** Picks the weekday the phone shows. */
+    onPickDay: (weekday: number) => void;
 }
 
 /** "What golfers see": a small live mock of Crane's tee-time page, in a phone frame. */
-export const GolferPreview = ({ schedule, step, focus, activeBlock, onOpenCrane }: GolferPreviewProps) => {
+export const GolferPreview = ({ view, step, focus, onOpenCrane, onPickDay }: GolferPreviewProps) => {
     const on = previewTargets(focus);
     const scrollRef = useRef<HTMLDivElement>(null);
     const help = focus ? FIELD_HELP[focus.field] : null;
-    const part = schedule.parts[Math.min(activeBlock, schedule.parts.length - 1)];
-    const course = schedule.subCourses[0] ?? (schedule.forMainCourse ? "Main course" : null);
-    const strip = dateStrip(schedule);
-    const frontAll = schedule.parts.every((p) => frontChoices(p).length === 2);
-    const minPlayers = Math.max(1, Math.min(...schedule.parts.map((p) => p.minPlayers)));
     const key = on.join("|");
 
     // Bring the lit spot into view inside the phone.
     useEffect(() => {
         const root = scrollRef.current;
-        if (!root) return;
-        const target = root.querySelector<HTMLElement>("[data-lit]");
-        if (target) {
-            const r = target.getBoundingClientRect();
-            const c = root.getBoundingClientRect();
-            if (r.top < c.top + 8 || r.bottom > c.bottom - 8) root.scrollTo({ top: root.scrollTop + r.top - c.top - 80, behavior: "smooth" });
-        }
+        const target = root?.querySelector<HTMLElement>("[data-lit]");
+        if (!root || !target) return;
+        const r = target.getBoundingClientRect();
+        const c = root.getBoundingClientRect();
+        if (r.top < c.top + 8 || r.bottom > c.bottom - 8) root.scrollTo({ top: root.scrollTop + r.top - c.top - 80, behavior: "smooth" });
     }, [key]);
+
+    const StatusIcon = view.status ? STATUS_ICON[view.status.kind] : null;
 
     return (
         <aside aria-label="What golfers see" className="flex flex-col gap-4">
@@ -355,22 +267,28 @@ export const GolferPreview = ({ schedule, step, focus, activeBlock, onOpenCrane 
             </div>
 
             {/* Phone */}
-            <div className="mx-auto w-full max-w-[340px] rounded-[44px] bg-primary-solid p-2.5 shadow-xl">
+            <div data-phone className="mx-auto w-full max-w-[340px] rounded-[44px] bg-primary-solid p-2.5 shadow-xl">
                 <div className="relative overflow-hidden rounded-[36px] bg-secondary">
                     <div className="flex items-center justify-between bg-primary px-6 pt-3 pb-1 text-xs font-semibold text-primary">
                         <span>9:41</span>
                         <span className="h-5 w-20 rounded-full bg-primary-solid" />
                         <span className="tabular-nums">100%</span>
                     </div>
-                    <div className="flex items-center gap-2.5 border-b border-secondary bg-primary px-4 py-2.5">
-                        <Menu01 aria-hidden="true" className="size-5 text-fg-secondary" />
-                        <span className="flex size-8 items-center justify-center rounded-lg bg-brand-solid text-xs font-bold text-white">{CLUB.initials}</span>
-                        <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-semibold text-primary">{CLUB.name}</span>
-                            <span className="text-[11px] text-tertiary">{CLUB.town}</span>
+                    <Spot id="club" on={on} className="rounded-none">
+                        <div className="flex items-center gap-2.5 border-b border-secondary bg-primary px-4 py-2.5">
+                            <Menu01 aria-hidden="true" className="size-5 text-fg-secondary" />
+                            <span className="flex size-8 items-center justify-center rounded-lg bg-brand-solid text-xs font-bold text-white">
+                                {view.initials}
+                            </span>
+                            <div className="flex min-w-0 flex-1 flex-col">
+                                <span data-club className="truncate text-sm font-semibold text-primary">
+                                    {view.clubName}
+                                </span>
+                                <span className="truncate text-[11px] text-tertiary">{view.subtitle}</span>
+                            </div>
+                            <ShoppingBag01 aria-hidden="true" className="size-5 text-fg-secondary" />
                         </div>
-                        <ShoppingBag01 aria-hidden="true" className="size-5 text-fg-secondary" />
-                    </div>
+                    </Spot>
                     <div className="flex gap-4 border-b border-secondary bg-primary px-4 text-xs font-medium">
                         <span className="border-b-2 border-brand py-2 text-brand-secondary">Tee</span>
                         <span className="py-2 text-tertiary">Store</span>
@@ -380,15 +298,15 @@ export const GolferPreview = ({ schedule, step, focus, activeBlock, onOpenCrane 
 
                     <div ref={scrollRef} data-phone-scroll className="flex h-[560px] flex-col gap-3.5 overflow-y-auto px-3.5 pt-3.5 pb-6">
                         <div className="flex flex-col gap-0.5">
-                            <span className="text-[10px] font-semibold tracking-widest text-brand-secondary uppercase">{CLUB.name}</span>
+                            <span className="truncate text-[10px] font-semibold tracking-widest text-brand-secondary uppercase">{view.clubName}</span>
                             <span className="text-display-xs font-bold text-primary">Tee Times</span>
                         </div>
 
                         <Spot id="notes" on={on} label="Notes">
-                            {schedule.publicNotes.trim() ? (
-                                <div className="flex gap-2 rounded-xl bg-warning-primary px-3 py-2.5 text-xs text-warning-primary">
+                            {view.notes ? (
+                                <div data-notes className="flex gap-2 rounded-xl bg-warning-primary px-3 py-2.5 text-xs text-warning-primary">
                                     <AlertTriangle aria-hidden="true" className="mt-px size-3.5 shrink-0 text-fg-warning-primary" />
-                                    <span className="whitespace-pre-line">{schedule.publicNotes.trim()}</span>
+                                    <span className="whitespace-pre-line">{view.notes}</span>
                                 </div>
                             ) : (
                                 on.includes("notes") && (
@@ -399,79 +317,156 @@ export const GolferPreview = ({ schedule, step, focus, activeBlock, onOpenCrane 
                             )}
                         </Spot>
 
-                        <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-primary shadow-xs ring-1 ring-secondary">
-                            <Spot id="course" on={on} className="col-span-2 rounded-none border-b border-secondary" label="Course">
-                                <div className="flex items-center px-3 py-2">
-                                    <div className="flex flex-1 flex-col">
-                                        <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Course</span>
-                                        <span className={cx("text-sm", course ? "text-primary" : "text-placeholder")}>
-                                            {course ?? "No course picked"}
-                                            {schedule.subCourses.length > 1 && <span className="text-tertiary"> +{schedule.subCourses.length - 1}</span>}
-                                        </span>
-                                    </div>
-                                    <ChevronDown aria-hidden="true" className="size-4 text-fg-quaternary" />
-                                </div>
-                            </Spot>
-                            <Spot id="filter-players" on={on} className="rounded-none border-r border-secondary">
-                                <div className="flex flex-col px-3 py-2">
-                                    <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Players</span>
-                                    <span className="text-sm text-primary">
-                                        {minPlayers} {minPlayers === 1 ? "Player" : "Players"}
+                        {view.status && StatusIcon ? (
+                            <Spot id="status" on={on} className="flex flex-col gap-3">
+                                <div
+                                    data-status={view.status.kind}
+                                    className="flex flex-col items-center gap-2 rounded-xl bg-primary px-4 py-6 text-center ring-1 ring-secondary"
+                                >
+                                    <span className="flex size-10 items-center justify-center rounded-full bg-brand-primary">
+                                        <StatusIcon aria-hidden="true" className="size-5 text-fg-brand-primary" />
                                     </span>
+                                    <span data-status-title className="text-md font-semibold text-primary">
+                                        {view.status.title}
+                                    </span>
+                                    {view.status.detail && (
+                                        <Spot id="status-reason" on={on} className="rounded-md px-1">
+                                            <span data-status-detail className="text-sm text-tertiary">
+                                                {view.status.detail}
+                                            </span>
+                                        </Spot>
+                                    )}
                                 </div>
                             </Spot>
-                            <Spot id="filter-holes" on={on} className="rounded-none">
-                                <div className="flex flex-col px-3 py-2">
-                                    <span className="text-[10px] font-semibold tracking-wider text-quaternary uppercase">Holes</span>
-                                    <span className="text-sm text-primary">{frontAll ? "Any" : "18"}</span>
+                        ) : (
+                            <>
+                                <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-primary shadow-xs ring-1 ring-secondary">
+                                    <Spot id="course" on={on} className="col-span-2 rounded-none border-b border-secondary" label="Course">
+                                        <div className="flex items-center px-3 py-2">
+                                            <div className="flex flex-1 flex-col">
+                                                <Label>Course</Label>
+                                                <span data-course className={cx("text-sm", view.course ? "text-primary" : "text-placeholder")}>
+                                                    {view.course ?? "No course picked"}
+                                                    {view.extraCourses > 0 && <span className="text-tertiary"> +{view.extraCourses}</span>}
+                                                </span>
+                                            </div>
+                                            <ChevronDown aria-hidden="true" className="size-4 text-fg-quaternary" />
+                                        </div>
+                                    </Spot>
+                                    <Spot id="filter-players" on={on} className="rounded-none border-r border-secondary">
+                                        <div className="flex flex-col px-3 py-2">
+                                            <Label>Players</Label>
+                                            <span data-filter-players className="text-sm text-primary">
+                                                {view.filterPlayers}
+                                            </span>
+                                        </div>
+                                    </Spot>
+                                    <Spot id="filter-holes" on={on} className="rounded-none">
+                                        <div className="flex flex-col px-3 py-2">
+                                            <Label>Holes</Label>
+                                            <span data-filter-holes className="text-sm text-primary">
+                                                {view.filterHoles}
+                                            </span>
+                                        </div>
+                                    </Spot>
                                 </div>
-                            </Spot>
-                        </div>
 
-                        <Spot id="dates" on={on} label="Days">
-                            <div className="grid grid-cols-5 gap-1.5">
-                                {strip.map((d) => (
-                                    <div
-                                        key={d.key}
-                                        className={cx(
-                                            "flex flex-col items-center rounded-lg px-1 py-1.5 ring-1 ring-inset",
-                                            d.key === 0 && d.open ? "bg-brand-solid text-white ring-transparent" : "bg-primary ring-secondary",
-                                        )}
-                                    >
-                                        <span className={cx("text-[10px]", d.key === 0 && d.open ? "text-white" : "text-tertiary")}>{d.day}</span>
-                                        <span
-                                            className={cx(
-                                                "text-xs font-semibold",
-                                                d.key === 0 && d.open ? "text-white" : d.open ? "text-primary" : "text-quaternary",
-                                            )}
-                                        >
-                                            {d.date}
-                                        </span>
-                                        <span
-                                            className={cx(
-                                                "text-[10px]",
-                                                d.key === 0 && d.open ? "text-white" : d.open ? "text-brand-secondary" : "text-quaternary",
-                                            )}
-                                        >
-                                            {d.open ? "Times" : "Closed"}
-                                        </span>
+                                <Spot id="dates" on={on} label="Days">
+                                    <div className="grid grid-cols-7 gap-1" role="group" aria-label="Days">
+                                        {view.strip.map((d) => (
+                                            <AriaButton
+                                                key={d.key}
+                                                data-strip-day={d.weekday}
+                                                data-open={d.open || undefined}
+                                                data-selected={d.selected || undefined}
+                                                onPress={() => onPickDay(d.weekday)}
+                                                className={cx(
+                                                    "flex cursor-pointer flex-col items-center rounded-lg px-0.5 py-1.5 ring-1 outline-focus-ring ring-inset focus-visible:outline-2",
+                                                    d.selected ? "bg-brand-solid text-white ring-transparent" : "bg-primary ring-secondary",
+                                                )}
+                                            >
+                                                <span className={cx("text-[10px]", d.selected ? "text-white" : "text-tertiary")}>{d.day}</span>
+                                                <span
+                                                    className={cx(
+                                                        "text-[11px] font-semibold whitespace-nowrap",
+                                                        d.selected ? "text-white" : d.open ? "text-primary" : "text-quaternary",
+                                                    )}
+                                                >
+                                                    {d.date.replace(/^[A-Za-z]+ /, "")}
+                                                </span>
+                                                <span
+                                                    className={cx(
+                                                        "text-[9px]",
+                                                        d.selected ? "text-white" : d.open ? "text-brand-secondary" : "text-quaternary",
+                                                    )}
+                                                >
+                                                    {d.open ? "Open" : "Closed"}
+                                                </span>
+                                            </AriaButton>
+                                        ))}
                                     </div>
-                                ))}
-                            </div>
-                        </Spot>
+                                </Spot>
 
-                        {schedule.parts.map((p, i) => (
-                            <BlockSection key={p.id} part={p} index={i} on={on} />
-                        ))}
+                                <Spot id="sections" on={on} className="flex flex-col gap-3.5">
+                                    {view.dayClosed ? (
+                                        <div
+                                            data-day-closed
+                                            className="flex items-center gap-2 rounded-xl border border-dashed border-primary px-3 py-4 text-sm text-tertiary"
+                                        >
+                                            <CalendarDate aria-hidden="true" className="size-4 shrink-0 text-fg-quaternary" />
+                                            Closed on {view.dayName}s. Pick another day.
+                                        </div>
+                                    ) : (
+                                        view.sections.map((s) => <Section key={s.index} section={s} on={on} />)
+                                    )}
+                                </Spot>
 
-                        {part && <Checkout part={part} on={on} />}
+                                {view.checkout && !view.dayClosed && (
+                                    <div className="flex flex-col gap-2">
+                                        <Label>When a golfer taps a time · Checkout</Label>
+                                        <div className="flex flex-col gap-3 rounded-xl bg-primary p-3 ring-1 ring-secondary">
+                                            <Spot id="checkout-players" on={on} className="flex flex-col gap-1.5 rounded-lg">
+                                                <Label>Players</Label>
+                                                <div data-checkout-players className="flex flex-wrap gap-1.5">
+                                                    {view.checkout.players.map((n) => (
+                                                        <Choice key={n} selected={n === view.checkout?.minPlayers}>
+                                                            {n}
+                                                        </Choice>
+                                                    ))}
+                                                </div>
+                                            </Spot>
+                                            <Spot id="checkout-holes" on={on} className="flex flex-col gap-1.5 rounded-lg">
+                                                <Label>Holes</Label>
+                                                <div data-checkout-holes className="flex flex-wrap gap-1.5">
+                                                    {view.checkout.holes.map((h, n) => (
+                                                        <Choice key={h} selected={n === (view.checkout?.holes.length ?? 0) - 1}>
+                                                            {h} holes
+                                                        </Choice>
+                                                    ))}
+                                                </div>
+                                            </Spot>
+                                            <Spot id="checkout-transport" on={on} className="flex flex-col gap-1.5 rounded-lg">
+                                                <Label>Transportation</Label>
+                                                <div data-checkout-transport className="flex flex-wrap gap-1.5">
+                                                    {view.checkout.transport.map((t, n) => (
+                                                        <Choice key={t} selected={n === 0}>
+                                                            {t}
+                                                        </Choice>
+                                                    ))}
+                                                </div>
+                                            </Spot>
+                                        </div>
+                                    </div>
+                                )}
+                            </>
+                        )}
                     </div>
                 </div>
             </div>
 
             <p className="flex items-start gap-1.5 text-xs text-quaternary">
                 <Calendar aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                Built in Buck from the Crane tee-time screens. Prices come from Golf › Fees, so they're left off here.
+                Showing {view.dayName}. Tap a day in the phone to switch. Built in Buck from the Crane tee-time screens; prices come from Golf › Fees.
             </p>
         </aside>
     );

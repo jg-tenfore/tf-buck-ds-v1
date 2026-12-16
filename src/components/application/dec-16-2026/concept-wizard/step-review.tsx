@@ -11,9 +11,12 @@ import { InputNumber } from "@/components/base/input/input-number";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { cx } from "@/utils/cx";
 import type { StepId } from "./model";
-import { backChoices, blockLabel, blockSentence, blockTimes, checks, frontChoices, listLabel, weekdaysLabel } from "./model";
+import { backChoices, blockLabel, frontChoices, listLabel } from "./model";
+import type { WizardState } from "./state";
+import { checks } from "./state";
 import { modeLabel } from "./step-online";
 import { StepHeading } from "./ui";
+import { blockLine, blockTimesOf, dayCount, dayParts, daysLabel, groupByHours, slotCount, toSchedules } from "./week";
 
 const whoLine = (part: SchedulePart) => {
     const front = frontChoices(part);
@@ -154,26 +157,40 @@ const Advanced = ({ schedule, onChange }: { schedule: TeeSchedule; onChange: (ne
     );
 };
 
+const STATUS_TEXT: Record<WizardState["status"], string> = {
+    open: "Open with set tee times",
+    "no-times": "Open, no tee times (walk-ups only)",
+    "temp-closed": "Temporarily closed",
+    "season-closed": "Closed for the season",
+};
+
 export const StepReview = ({
-    schedule,
+    state,
     onChange,
     onGoTo,
 }: {
-    schedule: TeeSchedule;
+    state: WizardState;
     onChange: (next: Partial<TeeSchedule>) => void;
     onGoTo: (step: StepId) => void;
 }) => {
-    const found = checks(schedule);
+    const schedule = state.schedule;
+    const found = checks(state);
     const courses = schedule.subCourses.length ? listLabel(schedule.subCourses) : "no course yet";
+    const groups = groupByHours(state.week);
+    const saved = toSchedules(schedule, state.week);
+    const closedDays = state.week.map((d, i) => (d.closed ? i : -1)).filter((i) => i >= 0);
+    const weekly = state.week.reduce((n, d) => n + dayCount(d), 0);
+    const slots = slotCount(state.week);
+    const isOpen = state.status === "open";
+    const openLabel = daysLabel(groups.flatMap((g) => g.days));
 
     return (
         <div className="flex flex-col gap-6">
             <StepHeading title="Review" description="Read it back in plain words, check the warnings, then create the schedule." />
 
             <section className="flex flex-col gap-3" aria-label="Summary">
-                <p className="text-md text-secondary">
-                    <span className="font-semibold text-primary">{schedule.description || "This schedule"}</span> runs on{" "}
-                    <span className="font-semibold text-primary">{weekdaysLabel(schedule.weekdays)}</span>
+                <p data-summary className="text-md text-secondary">
+                    <span className="font-semibold text-primary">{schedule.description || "This schedule"}</span> runs
                     {schedule.startDate && (
                         <>
                             {" "}
@@ -181,9 +198,21 @@ export const StepReview = ({
                             <span className="font-semibold text-primary">{schedule.endDate || "no end date"}</span>
                         </>
                     )}{" "}
-                    on <span className="font-semibold text-primary">{courses}</span>. It makes{" "}
-                    <span className="font-semibold text-primary">{schedule.parts.reduce((n, p) => n + blockTimes(p).length, 0)} tee times</span> a day in{" "}
-                    {schedule.parts.length} {schedule.parts.length === 1 ? "block" : "blocks"}.
+                    on <span className="font-semibold text-primary">{courses}</span>. Status:{" "}
+                    <span className="font-semibold text-primary">{STATUS_TEXT[state.status]}</span>
+                    {isOpen ? (
+                        <>
+                            , open <span className="font-semibold text-primary">{openLabel === "Every day" ? "every day" : openLabel}</span> with{" "}
+                            <span className="font-semibold text-primary">{weekly} tee times a week</span>.
+                        </>
+                    ) : state.status === "no-times" ? (
+                        <>. Golfers see "No online tee times: walk-ups welcome."</>
+                    ) : (
+                        <>
+                            , reopening <span className="font-semibold text-primary">{state.closure.reopen || "on a date to be set"}</span>
+                            {state.closure.reason.trim() ? ` (${state.closure.reason.trim()})` : ""}.
+                        </>
+                    )}
                 </p>
                 {schedule.publicNotes.trim() ? (
                     <p className="text-sm text-tertiary">Golfers see this note above the tee times: "{schedule.publicNotes.trim()}"</p>
@@ -226,29 +255,67 @@ export const StepReview = ({
                 )}
             </section>
 
-            <section className="flex flex-col gap-3" aria-label="Tee times by block">
-                {schedule.parts.map((part, i) => {
-                    const times = blockTimes(part);
-                    return (
-                        <div key={part.id} className="flex flex-col gap-2 rounded-xl p-4 ring-1 ring-secondary">
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                <p className="text-sm font-semibold text-primary">{blockLabel(part, i)}</p>
-                                <p className="text-sm text-tertiary">{blockSentence(part)}</p>
-                            </div>
-                            <p className="text-xs text-tertiary">{whoLine(part)}</p>
-                            <ul className="flex flex-wrap gap-1.5" aria-label={`Block ${i + 1} tee times`}>
-                                {times.map((m) => (
-                                    <li key={m} className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary tabular-nums">
-                                        {formatTime(m)}
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
-                    );
-                })}
+            <section data-how-it-saves className="flex flex-col gap-2 rounded-xl bg-secondary p-4" aria-label="How it saves">
+                <p className="text-sm font-semibold text-primary">How it saves</p>
+                {isOpen ? (
+                    <>
+                        <p className="text-sm text-tertiary">
+                            Days with the same hours share one tee schedule, and each block becomes a part of it. This saves as{" "}
+                            <span className="font-semibold text-secondary">
+                                {saved.length} tee {saved.length === 1 ? "schedule" : "schedules"}
+                            </span>
+                            :
+                        </p>
+                        <ul className="flex flex-col gap-1 text-sm text-secondary">
+                            {saved.map((sc, n) => (
+                                <li key={sc.id}>
+                                    <span className="font-semibold text-primary">
+                                        {schedule.description || "Schedule"} ({daysLabel(groups[n].days)})
+                                    </span>
+                                    : {sc.parts.length} {sc.parts.length === 1 ? "part" : "parts"}, on {listLabel(sc.weekdays)}
+                                </li>
+                            ))}
+                        </ul>
+                        {closedDays.length > 0 && <p className="text-sm text-tertiary">{daysLabel(closedDays)}: closed, so no schedule.</p>}
+                        {slots > 1 && (
+                            <p className="text-sm text-tertiary">Each block's holes, players and online settings apply to that block on every day.</p>
+                        )}
+                    </>
+                ) : (
+                    <p className="text-sm text-tertiary">
+                        Saves one tee schedule marked "{STATUS_TEXT[state.status]}". The daily tee sheet makes no tee times
+                        {state.status === "no-times" ? ", and golfers see the walk-up note." : " until it reopens."}
+                    </p>
+                )}
             </section>
 
-            <Advanced schedule={schedule} onChange={onChange} />
+            {isOpen &&
+                groups.map((g, n) => (
+                    <section key={n} className="flex flex-col gap-3 rounded-xl p-4 ring-1 ring-secondary" aria-label={`Tee times ${daysLabel(g.days)}`}>
+                        <p className="text-sm font-semibold text-primary">{daysLabel(g.days)}</p>
+                        {dayParts(schedule, { closed: false, blocks: g.blocks }).map((part, k) => {
+                            const times = blockTimesOf(part);
+                            return (
+                                <div key={k} className="flex flex-col gap-1.5">
+                                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                        <p className="text-sm font-medium text-secondary">{blockLabel(part, k)}</p>
+                                        <p className="text-sm text-tertiary">{blockLine(part)}</p>
+                                    </div>
+                                    <p className="text-xs text-tertiary">{whoLine(part)}</p>
+                                    <ul className="flex flex-wrap gap-1.5" aria-label={`${daysLabel(g.days)} block ${k + 1} tee times`}>
+                                        {times.map((m) => (
+                                            <li key={m} className="rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary tabular-nums">
+                                                {formatTime(m)}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            );
+                        })}
+                    </section>
+                ))}
+
+            <Advanced schedule={{ ...schedule, parts: schedule.parts.slice(0, slots) }} onChange={onChange} />
         </div>
     );
 };

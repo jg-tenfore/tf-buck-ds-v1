@@ -2,13 +2,10 @@
  * Concept C (Dec 16): the "New tee schedule" wizard.
  *
  * Everything here is plain data and rules: the steps, the one line of context for every field, which
- * part of the golfer preview each field lights up, and the checks the Review step shows. The wizard
- * edits the shared `TeeSchedule` model directly. A block's `stop` always holds the last tee time
- * itself (never an odd "10:41"), so `teeTimes()` from the shared model gives the same list.
+ * part of the golfer preview each field lights up, and small helpers for blocks. The week of tee times
+ * lives in `week.ts`, the wizard state and the preview selector in `state.ts`.
  */
-import type { SchedulePart, TeeSchedule } from "@/components/application/tee-schedules/data";
-import { gapLabel, lastTeeTime, teeTimes } from "@/components/application/tee-schedules/data";
-import { formatTime } from "@/components/application/time-picker/time-picker";
+import type { SchedulePart } from "@/components/application/tee-schedules/data";
 
 /* ------------------------------------------------------------------ */
 /*  Steps                                                              */
@@ -18,7 +15,7 @@ export type StepId = "basics" | "tee-times" | "who-can-book" | "online" | "revie
 
 export const STEPS: { id: StepId; title: string; description: string }[] = [
     { id: "basics", title: "Basics", description: "Name, courses and days" },
-    { id: "tee-times", title: "Tee times", description: "First, gap and last" },
+    { id: "tee-times", title: "Tee times", description: "Days, hours and gaps" },
     { id: "who-can-book", title: "Who can book", description: "Holes, players, carts" },
     { id: "online", title: "Online booking", description: "What golfers can book" },
     { id: "review", title: "Review", description: "Check and create" },
@@ -29,6 +26,13 @@ export const STEPS: { id: StepId; title: string; description: string }[] = [
 /* ------------------------------------------------------------------ */
 
 export type FieldName =
+    | "club"
+    | "describe"
+    | "status"
+    | "reopen"
+    | "closedReason"
+    | "dayClosed"
+    | "copyDays"
     | "name"
     | "courses"
     | "dates"
@@ -48,22 +52,30 @@ export type FieldName =
     | "onlineFrom"
     | "onlineTo";
 
-/** A focused field: its name, plus the block it belongs to (for block fields). */
+/** A focused field: its name, plus the block slot and the day (0 = Sunday) it belongs to. */
 export interface FocusKey {
     field: FieldName;
     block?: number;
+    day?: number;
 }
 
 export const FIELD_HELP: Record<FieldName, { line: string; staffOnly?: boolean }> = {
+    club: { line: "Shows at the top of every Crane page. It comes from your club settings." },
+    describe: { line: "Type your hours in plain words. It fills in the days below, and the phone updates." },
+    status: { line: "Decides whether golfers see tee times, a walk-up note or a closed notice." },
+    reopen: { line: 'Golfers see "Closed until" this date.' },
+    closedReason: { line: 'Shows under the closed notice, like "Frost on the greens".' },
+    dayClosed: { line: "Golfers see this day as Closed in the date strip." },
+    copyDays: { line: "Copies one day's tee times to other days. Nothing changes for golfers until you copy." },
     name: { line: "Only staff see the name. Golfers never see it.", staffOnly: true },
     courses: { line: "Golfers pick the course at the top of the tee-time page." },
     dates: { line: "Golfers can only book days inside these dates." },
-    weekdays: { line: "Days you leave off show no tee times to golfers." },
+    weekdays: { line: "Days you leave off show as Closed to golfers." },
     notes: { line: "Notes for golfers show as a banner above the tee times." },
     blockName: { line: "Shows as the heading over this block's times. Blank uses Morning, Afternoon or Twilight." },
-    firstTee: { line: "The first time golfers can pick in this block." },
+    firstTee: { line: "The first time golfers can pick. Type it, like 630a." },
     gap: { line: "Golfers see a new tee time this many minutes apart." },
-    lastTee: { line: "The last time golfers can pick in this block. No more typing 10:41 to get 10:40." },
+    lastTee: { line: "The last time golfers can pick, from the times the gap makes. No more typing 10:41 to get 10:40." },
     holes: { line: "Golfers pick 9 or 18 holes from these choices." },
     backNine: { line: 'Times that start on hole 10 get a "Back 9" tag.' },
     minPlayers: { line: "Golfers must book at least this many players." },
@@ -80,6 +92,18 @@ export const previewTargets = (focus: FocusKey | null): string[] => {
     if (!focus) return [];
     const b = focus.block ?? 0;
     switch (focus.field) {
+        case "club":
+            return ["club"];
+        case "describe":
+        case "copyDays":
+            return ["sections"];
+        case "status":
+        case "reopen":
+            return ["status"];
+        case "closedReason":
+            return ["status-reason"];
+        case "dayClosed":
+            return ["dates", "sections"];
         case "name":
             return [];
         case "courses":
@@ -123,13 +147,6 @@ export const previewTargets = (focus: FocusKey | null): string[] => {
 
 const END_OF_DAY = 23 * 60 + 59;
 
-/** Every time a block's first tee time and gap can make, up to the end of the day. */
-export const possibleTimes = (part: Pick<SchedulePart, "start" | "gap">) =>
-    teeTimes({ start: part.start, gap: part.gap, stop: END_OF_DAY, atTeeTimeNumber: null });
-
-/** The tee times a block makes. */
-export const blockTimes = (part: SchedulePart) => teeTimes(part);
-
 /** Golfer-facing heading: the block's name, else the time of day it starts. */
 export const blockHeading = (part: SchedulePart) => {
     if (part.description.trim()) return part.description.trim();
@@ -139,46 +156,6 @@ export const blockHeading = (part: SchedulePart) => {
 };
 
 export const blockLabel = (part: SchedulePart, i: number) => (part.description.trim() ? `Block ${i + 1} · ${part.description.trim()}` : `Block ${i + 1}`);
-
-/**
- * Keeps the last tee time on the new grid after the first time or gap changes. If the new first time
- * lands after the old last time, the block keeps its length instead (capped at the end of the day).
- */
-export const withTimes = (part: SchedulePart, next: { start?: number; gap?: number }): SchedulePart => {
-    const start = next.start ?? part.start;
-    const gap = Math.max(1, next.gap ?? part.gap);
-    const stop = part.stop >= start ? part.stop : Math.min(END_OF_DAY, start + Math.max(0, part.stop - part.start));
-    const last = lastTeeTime({ start, gap, stop, atTeeTimeNumber: null });
-    return { ...part, start, gap, stop: last, atTeeTimeNumber: null };
-};
-
-/** A new block that picks up where the last one ends. */
-export const nextBlock = (schedule: TeeSchedule): SchedulePart => {
-    const prev = schedule.parts[schedule.parts.length - 1];
-    const start = prev ? Math.min(lastTeeTime(prev) + prev.gap, END_OF_DAY) : 7 * 60;
-    const gap = prev?.gap ?? 10;
-    const n = schedule.parts.length + 1;
-    return {
-        id: `part-${Date.now()}`,
-        description: "",
-        color: "",
-        start,
-        atSunrise: false,
-        online: null,
-        gap,
-        stop: lastTeeTime({ start, gap, stop: Math.min(start + 180, END_OF_DAY), atTeeTimeNumber: null }),
-        atSunset: false,
-        atTeeTimeNumber: null,
-        onlineStop: null,
-        autoBlocks: n === 1 ? null : { minutesBeforeSunset: null, teeTimesBeforeSunset: null, disableReserve: false },
-        holes: { frontMin: 9, frontMax: 18, backMin: null, backMax: null },
-        restrictOnlineOnly: false,
-        minPlayers: 1,
-        shotgunGroups: null,
-        filters: { memberships: [], customerTypes: [], transportTypes: [] },
-        salesQuotas: [],
-    };
-};
 
 /** The hole choices a block offers from one tee, as [9, 18], [18], [] … */
 export const holeChoices = (min: number | null, max: number | null): number[] => {
@@ -218,87 +195,4 @@ export const onlineMode = (part: SchedulePart): OnlineMode => {
 
 export const playersRange = (part: SchedulePart) => (part.minPlayers >= 4 ? "4" : `${Math.max(1, part.minPlayers)}–4`);
 
-/* ------------------------------------------------------------------ */
-/*  Checks for the Review step                                         */
-/* ------------------------------------------------------------------ */
-
-export interface Check {
-    id: string;
-    tone: "error" | "warning";
-    title: string;
-    detail: string;
-    step: StepId;
-}
-
-export const checks = (s: TeeSchedule): Check[] => {
-    const out: Check[] = [];
-    if (!s.description.trim())
-        out.push({ id: "name", tone: "error", title: "Add a name", detail: "Staff use it to find this schedule later.", step: "basics" });
-    if (!s.subCourses.length && !s.forMainCourse)
-        out.push({ id: "courses", tone: "error", title: "Pick at least one course", detail: "Golfers need a course to book.", step: "basics" });
-    if (!s.startDate.trim() || !s.endDate.trim())
-        out.push({ id: "dates", tone: "error", title: "Add start and end dates", detail: "The schedule needs days to run on.", step: "basics" });
-    if (!s.weekdays.length)
-        out.push({
-            id: "weekdays",
-            tone: "error",
-            title: "Pick the days of the week",
-            detail: "With no days picked, golfers see no tee times.",
-            step: "basics",
-        });
-
-    s.parts.forEach((part, i) => {
-        const prev = s.parts[i - 1];
-        if (!prev) return;
-        const prevLast = lastTeeTime(prev);
-        if (part.start <= prevLast) {
-            out.push({
-                id: `overlap-${i}`,
-                tone: "warning",
-                title: `Block ${i} and Block ${i + 1} overlap`,
-                detail:
-                    part.start === prevLast
-                        ? `Both have a ${formatTime(part.start)} tee time, so golfers would see it twice. Make Block ${i}'s last tee time earlier, or start Block ${i + 1} later.`
-                        : `Block ${i + 1} starts at ${formatTime(part.start)}, before Block ${i} ends at ${formatTime(prevLast)}.`,
-                step: "tee-times",
-            });
-        } else if (part.start - prevLast < Math.min(prev.gap, part.gap)) {
-            out.push({
-                id: `tight-${i}`,
-                tone: "warning",
-                title: `Only ${gapLabel(part.start - prevLast)} between Block ${i} and Block ${i + 1}`,
-                detail: `${formatTime(prevLast)} and ${formatTime(part.start)} are closer than your gap. Groups may stack up on the first tee.`,
-                step: "tee-times",
-            });
-        }
-    });
-
-    if (s.parts.length && s.parts.every((p) => p.restrictOnlineOnly))
-        out.push({ id: "all-staff", tone: "warning", title: "Golfers can't book any time online", detail: "Every block is staff only.", step: "online" });
-
-    return out;
-};
-
-/* ------------------------------------------------------------------ */
-/*  Plain-language summary                                             */
-/* ------------------------------------------------------------------ */
-
-const WEEKDAY_ORDER = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-export const weekdaysLabel = (days: string[]) => {
-    if (!days.length) return "no days";
-    if (days.length === 7) return "every day";
-    const sorted = WEEKDAY_ORDER.filter((d) => days.includes(d));
-    const weekdays = WEEKDAY_ORDER.slice(1, 6);
-    if (sorted.length === 5 && weekdays.every((d) => sorted.includes(d))) return "weekdays";
-    if (sorted.length === 2 && sorted.includes("Saturday") && sorted.includes("Sunday")) return "weekends";
-    const names = sorted.map((d) => `${d}s`);
-    return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-};
-
 export const listLabel = (items: string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
-
-export const blockSentence = (part: SchedulePart) => {
-    const times = blockTimes(part);
-    return `${formatTime(times[0])} to ${formatTime(times[times.length - 1])}, every ${gapLabel(part.gap)} (${times.length} ${times.length === 1 ? "tee time" : "tee times"})`;
-};

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, CheckCircle } from "@untitledui/icons";
 import { Button as AriaButton } from "react-aria-components";
 import { AppShell } from "@/components/application/app-navigation/app-shell";
@@ -13,12 +13,15 @@ import { CraneScreensLightbox, firstScreenFor } from "./crane-screens";
 import { FocusContext } from "./field";
 import { GolferPreview } from "./golfer-preview";
 import type { FocusKey, StepId } from "./model";
-import { STEPS, blockTimes, checks, weekdaysLabel } from "./model";
+import { STEPS } from "./model";
+import type { WizardState } from "./state";
+import { checks, initialState, normalize, previewFrom } from "./state";
 import { StepBasics } from "./step-basics";
 import { StepOnline } from "./step-online";
 import { StepReview } from "./step-review";
 import { StepTeeTimes } from "./step-tee-times";
 import { StepWhoCanBook } from "./step-who-can-book";
+import { dayCount, slotCount, toSchedules } from "./week";
 
 /** Clickable stepper: every step can be opened at any time. */
 const Stepper = ({ step, visited, onStep }: { step: StepId; visited: Set<StepId>; onStep: (s: StepId) => void }) => {
@@ -75,35 +78,61 @@ export interface ConceptWizardProps {
     initialCraneOpen?: boolean;
     /** Opens with a field already focused (for stories): lights up its spot in the preview. */
     initialFocus?: FocusKey | null;
+    /** A change to make to the starting state (for stories: fill in hours, set a status…). */
+    setup?: (s: WizardState) => WizardState;
 }
 
 /**
  * Concept C: a step-by-step wizard for a new tee schedule, with a live "What golfers see" mock of
  * Crane beside every step. Each field carries one line of context and lights up the part of the
- * golfer's page it changes.
+ * golfer's page it changes. All of it reads one state; the phone is `previewFrom(state)`.
  */
-export const ConceptWizard = ({ initialSchedule, initialStep = "basics", initialCraneOpen = false, initialFocus = null }: ConceptWizardProps) => {
-    const [schedule, setSchedule] = useState<TeeSchedule>(() => structuredClone(initialSchedule));
+export const ConceptWizard = ({ initialSchedule, initialStep = "basics", initialCraneOpen = false, initialFocus = null, setup }: ConceptWizardProps) => {
+    const [state, setState] = useState<WizardState>(() => {
+        const s = normalize(initialState(initialSchedule));
+        return setup ? normalize(setup(s)) : s;
+    });
     const [step, setStep] = useState<StepId>(initialStep);
     const [visited, setVisited] = useState<Set<StepId>>(() => new Set(STEPS.slice(0, STEPS.findIndex((s) => s.id === initialStep) + 1).map((s) => s.id)));
-    const [focus, setFocus] = useState<FocusKey | null>(initialFocus);
-    const [activeBlock, setActiveBlock] = useState(0);
+    const [focus, setFocusState] = useState<FocusKey | null>(initialFocus);
     const [craneOpen, setCraneOpen] = useState(initialCraneOpen);
     const [created, setCreated] = useState(false);
 
+    /** Every change goes through here, then `normalize`, so derived bits never go stale. */
+    const onState = useCallback((recipe: (s: WizardState) => WizardState) => setState((s) => normalize(recipe(s))), []);
+    const setFocus = useCallback(
+        (next: FocusKey | null) => {
+            setFocusState(next);
+            // Focusing a day's field shows that day on the phone; a block's field picks that block.
+            if (next?.day !== undefined) onState((s) => (s.previewDay === next.day ? s : { ...s, previewDay: next.day ?? null }));
+        },
+        [onState],
+    );
+
+    const schedule = state.schedule;
+    const slots = slotCount(state.week);
+    const view = previewFrom(state);
     const index = STEPS.findIndex((s) => s.id === step);
-    const errors = checks(schedule).filter((c) => c.tone === "error");
-    const update = (next: Partial<TeeSchedule>) => setSchedule((s) => ({ ...s, ...next }));
+    const errors = checks(state).filter((c) => c.tone === "error");
+    /** For the Who can book / Online steps: only the slots in use, and never drop the others' settings. */
+    const slotSchedule = { ...schedule, parts: schedule.parts.slice(0, slots) };
+    const updateSchedule = (next: Partial<TeeSchedule>) =>
+        onState((s) => ({
+            ...s,
+            schedule: { ...s.schedule, ...next, parts: next.parts ? [...next.parts, ...s.schedule.parts.slice(next.parts.length)] : s.schedule.parts },
+        }));
+    const setActiveBlock = (activeBlock: number) => onState((s) => ({ ...s, activeBlock }));
 
     const goTo = (next: StepId) => {
         setStep(next);
-        setFocus(null);
+        setFocusState(null);
         setVisited((v) => new Set(v).add(next));
         document.querySelector("[data-wizard-top]")?.scrollIntoView({ block: "start" });
     };
 
     if (created) {
-        const total = schedule.parts.reduce((n, p) => n + blockTimes(p).length, 0);
+        const total = state.week.reduce((n, d) => n + dayCount(d), 0);
+        const saved = state.status === "open" ? toSchedules(schedule, state.week).length : 1;
         return (
             <AppShell activeUrl="/golf/tee-sheet/schedules">
                 <PageHeader title="New tee schedule" />
@@ -116,8 +145,9 @@ export const ConceptWizard = ({ initialSchedule, initialStep = "basics", initial
                         <div className="flex flex-col gap-1">
                             <h2 className="text-lg font-semibold text-primary">Tee schedule created</h2>
                             <p className="text-sm text-tertiary">
-                                {schedule.description || "Your schedule"} makes {total} tee times on {weekdaysLabel(schedule.weekdays)}. Golfers can book them
-                                in Crane from {schedule.startDate || "the first day"}.
+                                {state.status === "open"
+                                    ? `${schedule.description || "Your schedule"} makes ${total} tee times a week, saved as ${saved} tee ${saved === 1 ? "schedule" : "schedules"}. Golfers can book them in Crane from ${schedule.startDate || "the first day"}.`
+                                    : `${schedule.description || "Your schedule"} is saved as "${view.status?.title ?? ""}". Golfers see that in Crane.`}
                             </p>
                         </div>
                         <div className="flex gap-3">
@@ -157,13 +187,20 @@ export const ConceptWizard = ({ initialSchedule, initialStep = "basics", initial
                 <div className="grid gap-8 p-6 lg:p-8 xl:grid-cols-[minmax(0,1fr)_380px]">
                     <div className="flex min-w-0 flex-col gap-4">
                         <div className="rounded-2xl bg-primary p-6 shadow-xs ring-1 ring-secondary">
-                            {step === "basics" && <StepBasics schedule={schedule} onChange={update} />}
-                            {step === "tee-times" && <StepTeeTimes schedule={schedule} onChange={update} />}
+                            {step === "basics" && <StepBasics state={state} onState={onState} />}
+                            {step === "tee-times" && <StepTeeTimes state={state} onState={onState} />}
                             {step === "who-can-book" && (
-                                <StepWhoCanBook schedule={schedule} activeBlock={activeBlock} onActiveBlock={setActiveBlock} onChange={update} />
+                                <StepWhoCanBook
+                                    schedule={slotSchedule}
+                                    activeBlock={state.activeBlock}
+                                    onActiveBlock={setActiveBlock}
+                                    onChange={updateSchedule}
+                                />
                             )}
-                            {step === "online" && <StepOnline schedule={schedule} activeBlock={activeBlock} onActiveBlock={setActiveBlock} onChange={update} />}
-                            {step === "review" && <StepReview schedule={schedule} onChange={update} onGoTo={goTo} />}
+                            {step === "online" && (
+                                <StepOnline schedule={slotSchedule} activeBlock={state.activeBlock} onActiveBlock={setActiveBlock} onChange={updateSchedule} />
+                            )}
+                            {step === "review" && <StepReview state={state} onChange={updateSchedule} onGoTo={goTo} />}
                         </div>
 
                         <div className="flex items-center justify-between gap-3">
@@ -186,7 +223,13 @@ export const ConceptWizard = ({ initialSchedule, initialStep = "basics", initial
                     </div>
 
                     <div className="xl:sticky xl:top-6 xl:self-start">
-                        <GolferPreview schedule={schedule} step={step} focus={focus} activeBlock={activeBlock} onOpenCrane={() => setCraneOpen(true)} />
+                        <GolferPreview
+                            view={view}
+                            step={step}
+                            focus={focus}
+                            onOpenCrane={() => setCraneOpen(true)}
+                            onPickDay={(previewDay) => onState((s) => ({ ...s, previewDay }))}
+                        />
                     </div>
                 </div>
 

@@ -12,7 +12,8 @@ export const FocusContext = createContext<{ focus: FocusKey | null; setFocus: (f
     setFocus: () => {},
 });
 
-export const isFocused = (focus: FocusKey | null, field: FieldName, block?: number) => focus?.field === field && (block === undefined || focus.block === block);
+export const isFocused = (focus: FocusKey | null, field: FieldName, block?: number, day?: number) =>
+    focus?.field === field && (block === undefined || focus.block === block) && (day === undefined || focus.day === day);
 
 /** The one line of context every field carries: what golfers see because of it. */
 export const ContextLine = ({ field, isActive }: { field: FieldName; isActive?: boolean }) => {
@@ -31,16 +32,32 @@ export const ContextLine = ({ field, isActive }: { field: FieldName; isActive?: 
  * and its line of context turns brand-colored. Focus moving into a popover (a select list) keeps the
  * field active; clicking empty space clears it.
  */
-export const Field = ({ field, block, children, className }: { field: FieldName; block?: number; children: ReactNode; className?: string }) => {
+export const Field = ({
+    field,
+    block,
+    day,
+    children,
+    className,
+    hideLine,
+}: {
+    field: FieldName;
+    block?: number;
+    day?: number;
+    children: ReactNode;
+    className?: string;
+    /** For compact rows: the line shows only while the field is active. */
+    hideLine?: boolean;
+}) => {
     const { focus, setFocus } = useContext(FocusContext);
-    const active = isFocused(focus, field, block);
+    const active = isFocused(focus, field, block, day);
 
     return (
         <div
             data-field={field}
             data-block={block}
+            data-day={day}
             data-active={active || undefined}
-            onFocusCapture={() => setFocus({ field, block })}
+            onFocusCapture={() => setFocus({ field, block, day })}
             onBlurCapture={() => {
                 setTimeout(() => {
                     const el = document.activeElement;
@@ -54,7 +71,7 @@ export const Field = ({ field, block, children, className }: { field: FieldName;
             )}
         >
             {children}
-            <ContextLine field={field} isActive={active} />
+            {(!hideLine || active) && <ContextLine field={field} isActive={active} />}
         </div>
     );
 };
