@@ -20,6 +20,8 @@ import {
 import { AppShell } from "@/components/application/app-navigation/app-shell";
 import { PageHeader } from "@/components/application/screen-kit";
 import { Table, TableCard, TableRowActionsDropdown } from "@/components/application/table/table";
+import { MAIN_SCHEDULE_COPY, NEW_SCHEDULE } from "@/components/application/tee-schedules/data";
+import { LegacyScheduleEditor } from "@/components/application/tee-schedules/legacy-editor";
 import { Badge, BadgeWithDot } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -401,6 +403,26 @@ export const Schedules: Story = {
                     </Table>
                 </TableCard.Root>
             </div>
+        </AppShell>
+    ),
+};
+
+/** Create New Schedule — today's Tee Schedules editor (schedule settings + parts), opened on a copy of the main schedule. */
+export const CreateNewSchedule: Story = {
+    name: "Create New Schedule",
+    render: () => (
+        <AppShell activeUrl="/golf/tee-sheet/schedules">
+            <LegacyScheduleEditor schedule={MAIN_SCHEDULE_COPY} />
+        </AppShell>
+    ),
+};
+
+/** The same editor opened on a blank schedule, as "New" does. */
+export const CreateNewScheduleBlank: Story = {
+    name: "Create New Schedule · blank",
+    render: () => (
+        <AppShell activeUrl="/golf/tee-sheet/schedules">
+            <LegacyScheduleEditor schedule={NEW_SCHEDULE} />
         </AppShell>
     ),
 };

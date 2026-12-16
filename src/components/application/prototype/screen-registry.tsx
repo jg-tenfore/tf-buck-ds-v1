@@ -62,6 +62,7 @@ export const SCREEN_REGISTRY: Record<string, ComponentType> = {
     // Golf
     "/golf/tee-sheet/daily": screen(() => import("@/stories/screens/Golf.stories"), "DailyTeeSheet"),
     "/golf/tee-sheet/schedules": screen(() => import("@/stories/screens/Golf.stories"), "Schedules"),
+    "/golf/tee-sheet/schedules/new": screen(() => import("@/stories/screens/Golf.stories"), "CreateNewSchedule"),
     "/golf/tee-sheet/auto-block-templates": screen(() => import("@/stories/screens/Golf.stories"), "AutoBlockTemplates"),
     "/golf/tee-sheet/starter-sheet": screen(() => import("@/stories/screens/Golf.stories"), "StarterSheet"),
     "/golf/fees": screen(() => import("@/stories/screens/Golf.stories"), "Fees"),

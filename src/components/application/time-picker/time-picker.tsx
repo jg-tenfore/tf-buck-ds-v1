@@ -148,6 +148,12 @@ export interface TimePickerProps {
     name?: string;
     className?: string;
     popoverClassName?: string;
+    /**
+     * Show the list of times. Set to `false` for a typed-only field (e.g. tee times like 6:51 AM,
+     * which no fixed list fits): it then never opens a list and works as a plain time input.
+     * @default true
+     */
+    showList?: boolean;
 }
 
 export const TimePicker = ({
@@ -174,6 +180,7 @@ export const TimePicker = ({
     name,
     className,
     popoverClassName,
+    showList = true,
 }: TimePickerProps) => {
     const id = useId();
     const inputId = `${id}-input`;
@@ -258,7 +265,7 @@ export const TimePicker = ({
     }, [isOpen]);
 
     const open = () => {
-        if (isDisabled || isOpen) return;
+        if (isDisabled || isOpen || !showList) return;
         setHighlight(null);
         setIsOpen(true);
     };
@@ -448,15 +455,15 @@ export const TimePicker = ({
                     ref={inputRef}
                     id={inputId}
                     type="text"
-                    role="combobox"
+                    role={showList ? "combobox" : undefined}
                     inputMode="text"
                     autoComplete="off"
                     spellCheck={false}
                     aria-label={label ? undefined : (ariaLabel ?? "Time")}
-                    aria-expanded={isOpen}
+                    aria-expanded={showList ? isOpen : undefined}
                     aria-controls={isOpen ? listId : undefined}
-                    aria-autocomplete="none"
-                    aria-haspopup="listbox"
+                    aria-autocomplete={showList ? "none" : undefined}
+                    aria-haspopup={showList ? "listbox" : undefined}
                     aria-activedescendant={isOpen && highlight !== null ? optionId(highlight) : undefined}
                     aria-invalid={isInvalid || undefined}
                     aria-required={isRequired || undefined}
@@ -482,7 +489,7 @@ export const TimePicker = ({
                         setText(next);
                         setParseError(null);
                         setHighlight(null);
-                        if (!isOpen) setIsOpen(true);
+                        if (!isOpen && showList) setIsOpen(true);
                         // Follow along in the list while typing, without picking anything yet.
                         const parsed = parseTime(next, period);
                         if (parsed !== null) {
@@ -508,7 +515,7 @@ export const TimePicker = ({
                 ref={popoverRef}
                 size={size}
                 triggerRef={groupRef}
-                isOpen={isOpen && slots.length > 0}
+                isOpen={showList && isOpen && slots.length > 0}
                 onOpenChange={setIsOpen}
                 isNonModal
                 placement="bottom start"
