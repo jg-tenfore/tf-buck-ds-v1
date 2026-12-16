@@ -118,6 +118,8 @@ const preview: Preview = {
                     ],
                     "Reviews",
                     [
+                        "Dec 16 · Tee schedules",
+                        ["Summary", "Today's editor", "A · Same form, cleaned up", "B · Like business hours", "C · Wizard with golfer previews", "*"],
                         "Nov 17 · Lesson packages (punch-card style)",
                         ["Summary", "*"],
                         "Nov 17 · Default clinic photos",
